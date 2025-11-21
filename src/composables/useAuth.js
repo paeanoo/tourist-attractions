@@ -79,7 +79,7 @@ export function useAuth() {
 
   // 组件卸载时清理
   onUnmounted(() => {
-    if (authListener) {
+    if (authListener && authListener.data && authListener.data.subscription) {
       authListener.data.subscription.unsubscribe();
     }
   });

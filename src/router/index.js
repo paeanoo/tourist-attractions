@@ -54,6 +54,17 @@ const router = createRouter({
   },
 });
 
+// 路由错误处理
+router.onError((error) => {
+  console.error('路由错误:', error);
+});
+
+// 导航守卫 - 捕获路由错误
+router.beforeEach((to, from, next) => {
+  // 确保路由正常进行
+  next();
+});
+
 export default router;
 
 

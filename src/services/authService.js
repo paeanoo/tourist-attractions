@@ -64,11 +64,22 @@ export async function signOut() {
  * @returns {Promise<object|null>}
  */
 export async function getCurrentUser() {
-  ensureClient();
+  if (!supabase) {
+    console.warn('Supabase 客户端未初始化，无法获取用户信息');
+    return null;
+  }
   
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error) throw error;
-  return user;
+  try {
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (error) {
+      console.error('获取用户信息失败:', error);
+      return null;
+    }
+    return user;
+  } catch (error) {
+    console.error('获取用户信息异常:', error);
+    return null;
+  }
 }
 
 /**
@@ -89,7 +100,17 @@ export async function getCurrentSession() {
  * @returns {Function} 取消监听的函数
  */
 export function onAuthStateChange(callback) {
-  ensureClient();
+  if (!supabase) {
+    console.warn('Supabase 客户端未初始化，无法监听认证状态');
+    // 返回一个模拟的订阅对象
+    return {
+      data: {
+        subscription: {
+          unsubscribe: () => {}
+        }
+      }
+    };
+  }
   
   return supabase.auth.onAuthStateChange((event, session) => {
     callback(event, session);

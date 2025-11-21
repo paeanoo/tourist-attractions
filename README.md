@@ -48,3 +48,73 @@ npm run build
 ```
 
 将 `dist` 目录部署到任意静态站点（例如 Netlify），并在运行环境中继续提供上述 Supabase 环境变量即可。
+
+## 部署说明
+
+### 快速部署
+
+1. **构建项目**：
+   ```bash
+   npm run build
+   ```
+
+2. **部署 `dist` 目录**到你的静态托管服务
+
+3. **配置环境变量**（在部署平台设置）：
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+
+### 部署平台配置
+
+#### Netlify
+
+创建 `netlify.toml`（在项目根目录）：
+
+```toml
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+```
+
+#### Vercel
+
+创建 `vercel.json`（在项目根目录）：
+
+```json
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
+```
+
+#### GitHub Pages
+
+如果部署到子目录，修改 `vite.config.js`：
+
+```js
+export default defineConfig({
+  base: '/your-repo-name/', // 你的仓库名称
+  // ... 其他配置
+});
+```
+
+### 部署后空白页问题？
+
+如果部署后页面显示空白，请查看 [部署故障排查指南](./docs/DEPLOYMENT_TROUBLESHOOTING.md)。
+
+常见原因：
+- 路由配置问题（需要服务器重定向）
+- 环境变量未正确设置
+- JavaScript 错误（检查浏览器控制台）
+- 资源路径问题（部署到子目录时）
