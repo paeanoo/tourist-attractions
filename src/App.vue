@@ -1,11 +1,48 @@
 <script setup>
 import { RouterLink, RouterView } from 'vue-router';
+import { watch } from 'vue';
 import { useAuth } from '@/composables/useAuth';
+import { useCompare } from '@/composables/useCompare';
+import { useFavorite } from '@/composables/useFavorite';
 
-const { isAuthenticated, userName, logout } = useAuth();
+const { isAuthenticated, userName, logout, user } = useAuth();
+const { count: compareCount, clearCompare, refreshCompare } = useCompare();
+const { count: favoriteCount, clearFavorite, refreshFavorites } = useFavorite();
+
+// 监听用户状态变化，当用户登录/退出/切换时加载或清除数据
+let previousUserId = null;
+watch(
+  () => user.value?.id,
+  async (newUserId) => {
+    // 如果之前有用户，现在没有（退出登录）
+    if (previousUserId && !newUserId) {
+      await clearCompare();
+      await clearFavorite();
+    }
+    // 如果之前有用户，现在换成了另一个用户（切换账号）
+    else if (previousUserId && newUserId && previousUserId !== newUserId) {
+      await clearCompare();
+      await clearFavorite();
+      // 加载新用户的数据
+      await refreshCompare();
+      await refreshFavorites();
+    }
+    // 如果之前没有用户，现在有用户（登录）
+    else if (!previousUserId && newUserId) {
+      // 加载用户的数据
+      await refreshCompare();
+      await refreshFavorites();
+    }
+    previousUserId = newUserId;
+  },
+  { immediate: true }
+);
 
 const handleLogout = async () => {
   await logout();
+  // 退出登录时清除用户专属数据
+  await clearCompare();
+  await clearFavorite();
 };
 </script>
 
@@ -25,7 +62,14 @@ const handleLogout = async () => {
         <RouterLink to="/">首页</RouterLink>
         <RouterLink to="/explore">探索景点</RouterLink>
         <RouterLink to="/insights">数据洞察</RouterLink>
-        <RouterLink :to="{ name: 'region', params: { regionId: 1 } }">地区精选</RouterLink>
+        <RouterLink to="/compare" class="nav-with-badge">
+          对比
+          <span v-if="compareCount > 0" class="badge">{{ compareCount }}</span>
+        </RouterLink>
+        <RouterLink to="/favorites" class="nav-with-badge">
+          收藏
+          <span v-if="favoriteCount > 0" class="badge favorite-badge">{{ favoriteCount }}</span>
+        </RouterLink>
         <div v-if="isAuthenticated" class="user-menu">
           <span class="user-name">{{ userName }}</span>
           <button @click="handleLogout" class="btn-logout">登出</button>
@@ -114,6 +158,35 @@ const handleLogout = async () => {
   padding: 0.25rem 0.5rem;
   border-radius: 0.5rem;
   transition: background 0.2s ease, color 0.2s ease;
+  text-decoration: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.nav-with-badge {
+  gap: 0.4rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.3rem;
+  background: #ef4444;
+  color: #fff;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.favorite-badge {
+  background: #ec4899;
 }
 
 .nav a:hover,

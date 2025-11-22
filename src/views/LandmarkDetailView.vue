@@ -3,7 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 
 import RatingStars from '../components/RatingStars.vue';
-import { fetchLandmarkById, submitRating, submitComment } from '../services/landmarkApi';
+import CompareButton from '../components/CompareButton.vue';
+import FavoriteButton from '../components/FavoriteButton.vue';
+import { fetchLandmarkById, submitRatingAndComment, deleteRating } from '../services/landmarkApi';
 import { useAuth } from '../composables/useAuth';
 
 const props = defineProps({
@@ -14,7 +16,7 @@ const props = defineProps({
 });
 
 const route = useRoute();
-const { isAuthenticated } = useAuth();
+const { isAuthenticated, user } = useAuth();
 
 const landmark = ref(null);
 const loading = ref(false);
@@ -55,70 +57,90 @@ const loadLandmark = async () => {
   }
 };
 
-const handleRatingSubmit = async () => {
-  if (!userRating.value) return;
-  try {
-    errorMessage.value = '';
-    await submitRating(landmarkId.value, userRating.value);
-    successMessage.value = '评分提交成功！';
-    userRating.value = 0;
-    await loadLandmark();
-  } catch (error) {
-    errorMessage.value = error.message ?? '评分提交失败，请稍后重试。';
-    successMessage.value = '';
-  }
-};
-
 const handleCommentSubmit = async () => {
-  if (!userComment.value.trim()) return;
   if (!isAuthenticated.value) {
-    errorMessage.value = '请先登录后再提交评论';
+    errorMessage.value = '请先登录后再提交评价';
+    return;
+  }
+  
+  // 评分是必选项
+  if (!userRating.value) {
+    errorMessage.value = '请先选择评分（必填项）';
     return;
   }
   
   commentSubmitting.value = true;
   try {
     errorMessage.value = '';
-    // 如果用户输入了评分，使用该评分；否则只提交评论（如果用户已经评分过）
-    const rating = userRating.value || null;
-    
-    // 保存当前评论列表的长度，用于验证
-    const commentsCountBefore = commentsList.value.length;
-    
-    await submitComment(landmarkId.value, userComment.value.trim(), rating);
+    // 使用统一的评价提交函数，评分必填，评论可选
+    const comment = userComment.value.trim() || null;
+    await submitRatingAndComment(landmarkId.value, userRating.value, comment);
     
     // 清空输入框
     userComment.value = '';
     userRating.value = 0;
     
-    // 重新加载数据，确保所有评论都显示
+    // 重新加载数据
     await loadLandmark();
     
-    // 验证评论是否保存成功
-    const commentsCountAfter = commentsList.value.length;
-    console.log(`评论数量: 提交前 ${commentsCountBefore}, 提交后 ${commentsCountAfter}`);
-    
-    successMessage.value = '评论提交成功！';
+    successMessage.value = '评价提交成功！';
     
     // 延迟清除成功消息
     setTimeout(() => {
       successMessage.value = '';
     }, 3000);
   } catch (error) {
-    console.error('评论提交错误:', error);
-    errorMessage.value = error.message ?? '评论提交失败，请稍后重试。';
+    console.error('评价提交错误:', error);
+    errorMessage.value = error.message ?? '评价提交失败，请稍后重试。';
     successMessage.value = '';
   } finally {
     commentSubmitting.value = false;
   }
 };
 
-// 获取有评论的评分列表
-const commentsList = computed(() => {
+const handleDeleteRating = async (ratingId) => {
+  if (!isAuthenticated.value) {
+    errorMessage.value = '请先登录后再删除评价';
+    return;
+  }
+  
+  if (!confirm('确定要删除这条评价吗？删除后将无法恢复。')) {
+    return;
+  }
+  
+  try {
+    errorMessage.value = '';
+    await deleteRating(ratingId);
+    successMessage.value = '评价删除成功！';
+    
+    // 重新加载数据
+    await loadLandmark();
+    
+    // 延迟清除成功消息
+    setTimeout(() => {
+      successMessage.value = '';
+    }, 3000);
+  } catch (error) {
+    console.error('删除评价错误:', error);
+    errorMessage.value = error.message ?? '删除评价失败，请稍后重试。';
+    successMessage.value = '';
+  }
+};
+
+// 获取当前用户ID
+const currentUserId = computed(() => {
+  return isAuthenticated.value ? user.value?.id : null;
+});
+
+// 获取所有评价列表（包括只有评分的），按时间倒序
+const ratingsList = computed(() => {
   if (!landmark.value?.ratings) return [];
   return landmark.value.ratings
-    .filter(r => r.comment && r.comment.trim())
-    .sort((a, b) => new Date(b.updated_at || b.created_at || b.rating_date) - new Date(a.updated_at || a.created_at || a.rating_date));
+    .sort((a, b) => {
+      const dateA = new Date(a.updated_at || a.created_at || a.rating_date || 0);
+      const dateB = new Date(b.updated_at || b.created_at || b.rating_date || 0);
+      return dateB - dateA; // 降序排列
+    });
 });
 
 onMounted(loadLandmark);
@@ -165,67 +187,89 @@ watch(
       </div>
 
       <div class="info-column">
-        <h1>{{ landmark.name }}</h1>
+        <div class="header-actions">
+          <h1>{{ landmark.name }}</h1>
+          <div class="action-buttons">
+            <CompareButton :landmark-id="landmark.id" size="medium" />
+            <FavoriteButton :landmark-id="landmark.id" size="medium" />
+          </div>
+        </div>
         <p class="meta">
           地区：{{ landmark.region?.region_name || '未知' }} · 类别：{{ landmark.category?.category_name || '未知' }}
         </p>
         <p class="location">位置：{{ landmark.location }}</p>
         <p class="description">{{ landmark.description }}</p>
 
-        <div class="rate-box">
-          <h2>为该景点评分</h2>
-          <p>评分范围 1-5 分，旅迹会即时同步到榜单与洞察。</p>
-          <RatingStars v-model="userRating" :editable="true" />
-          <button :disabled="!userRating" @click="handleRatingSubmit">提交评分</button>
-          <p v-if="successMessage" class="success">{{ successMessage }}</p>
-        </div>
+        <div v-if="errorMessage" class="error">{{ errorMessage }}</div>
+        <div v-if="successMessage" class="success">{{ successMessage }}</div>
 
         <div class="comment-box">
-          <h2>发表评论</h2>
+          <h2>发表评价</h2>
           <p v-if="!isAuthenticated" class="auth-hint">
-            请先 <RouterLink to="/auth">登录</RouterLink> 后再发表评论
+            请先 <RouterLink to="/auth">登录</RouterLink> 后再发表评价
           </p>
           <template v-else>
-            <p>分享您对该景点的看法和体验。</p>
+            <p>分享您对该景点的看法和体验。评分为必填项，评论为可选项。</p>
             <div class="comment-form">
+              <div class="rating-input-section">
+                <label>评分 <span class="required">*</span></label>
+                <RatingStars v-model="userRating" :editable="true" />
+              </div>
               <textarea
                 v-model="userComment"
-                placeholder="请输入您的评论..."
+                placeholder="请输入您的评论（可选）..."
                 rows="4"
                 class="comment-input"
               ></textarea>
               <div class="comment-actions">
-                <p class="hint">提示：可以同时提交评分和评论，或只提交评论（如果您已评分过）</p>
+                <p class="hint">提示：评分是必填项，评论是可选项。如果您已评价过，新评价将覆盖旧评价。</p>
                 <button 
-                  :disabled="!userComment.trim() || commentSubmitting" 
+                  :disabled="!userRating || commentSubmitting" 
                   @click="handleCommentSubmit"
                   class="comment-submit-btn"
                 >
-                  {{ commentSubmitting ? '提交中...' : '提交评论' }}
+                  {{ commentSubmitting ? '提交中...' : '提交评价' }}
                 </button>
               </div>
             </div>
           </template>
         </div>
 
-        <div v-if="commentsList.length > 0" class="comments-section">
-          <h2>用户评论 ({{ commentsList.length }})</h2>
+        <div v-if="ratingsList.length > 0" class="comments-section">
+          <h2>用户评价 ({{ ratingsList.length }})</h2>
           <div class="comments-list">
-            <div v-for="comment in commentsList" :key="comment.id" class="comment-item">
+            <div v-for="rating in ratingsList" :key="rating.id" class="comment-item">
               <div class="comment-header">
                 <div class="comment-user">
-                  <span class="user-name">{{ comment.profiles?.username || comment.profiles?.email?.split('@')[0] || '匿名用户' }}</span>
+                  <span class="user-name">{{ rating.profiles?.username || rating.profiles?.email?.split('@')[0] || '匿名用户' }}</span>
                   <RatingStars 
-                    :model-value="comment.user_rating" 
+                    :model-value="rating.user_rating" 
                     :editable="false" 
                     size="16" 
                   />
                 </div>
-                <span class="comment-date">
-                  {{ new Date(comment.updated_at || comment.created_at || comment.rating_date).toLocaleDateString('zh-CN') }}
-                </span>
+                <div class="comment-header-right">
+                  <span class="comment-date">
+                    {{ new Date(rating.updated_at || rating.created_at || rating.rating_date).toLocaleDateString('zh-CN') }}
+                  </span>
+                  <button 
+                    v-if="currentUserId && rating.user_id === currentUserId"
+                    @click="handleDeleteRating(rating.id)"
+                    class="delete-btn"
+                    title="删除评价"
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
-              <p class="comment-content">{{ comment.comment }}</p>
+              <div class="comment-content">
+                <p v-if="rating.comment && rating.comment.trim()">
+                  {{ rating.comment }}
+                </p>
+                <p v-else class="no-comment-hint">
+                  此用户没有填写评论
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -314,6 +358,38 @@ watch(
   padding: 2rem;
 }
 
+.header-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.header-actions h1 {
+  margin: 0;
+  flex: 1;
+}
+
+.action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .header-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  
+  .action-buttons {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 .meta,
 .location {
   color: #64748b;
@@ -326,11 +402,19 @@ watch(
   color: #475569;
 }
 
-.rate-box {
-  margin-top: 2rem;
-  padding: 1.5rem;
-  background: #f8fafc;
-  border-radius: 1rem;
+.rating-input-section {
+  margin-bottom: 1rem;
+}
+
+.rating-input-section label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.rating-input-section .required {
+  color: #ef4444;
 }
 
 button {
@@ -490,6 +574,12 @@ button:disabled {
   margin-bottom: 0.5rem;
 }
 
+.comment-header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 .comment-user {
   display: flex;
   align-items: center;
@@ -513,6 +603,33 @@ button:disabled {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.comment-content .no-comment-hint {
+  color: #94a3b8;
+  font-style: italic;
+  margin: 0;
+}
+
+.delete-btn {
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.375rem;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #ef4444;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.delete-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.delete-btn:active {
+  background: #fecaca;
 }
 </style>
 

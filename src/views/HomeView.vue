@@ -129,7 +129,7 @@ onMounted(loadHomepageData);
       <article>
         <h3>区域洞察</h3>
         <p>各地区单独成页，直观对比景点密度与评分走势，配合线路规划或城市串联。</p>
-        <RouterLink :to="{ name: 'region', params: { regionId: 1 } }">挑选地区 →</RouterLink>
+        <RouterLink to="/explore?region=1">挑选地区 →</RouterLink>
       </article>
       <article>
         <h3>评分互动</h3>

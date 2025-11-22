@@ -46,9 +46,18 @@ export function useAuth() {
   // 注册
   const register = async (email, password, name = '') => {
     try {
-      const { user: newUser } = await signUp(email, password, name);
-      user.value = newUser;
-      return { success: true, user: newUser };
+      const { user: newUser, session } = await signUp(email, password, name);
+      // 如果 session 为 null，说明需要邮箱确认
+      const needsEmailConfirmation = !session;
+      // 只有在有 session 的情况下才设置 user（已自动登录）
+      if (session) {
+        user.value = newUser;
+      }
+      return { 
+        success: true, 
+        user: newUser, 
+        needsEmailConfirmation 
+      };
     } catch (error) {
       return { success: false, error: error.message };
     }

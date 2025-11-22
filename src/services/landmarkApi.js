@@ -56,11 +56,31 @@ const pickPrimaryMedia = (media, fallbackUrl) => {
 const normalizeLandmark = (landmark) => {
   if (!landmark) return null;
   const ratings = landmark.ratings ?? [];
+  
+  // 只使用每个用户的最新评分来计算平均分（去重）
+  const userLatestRatings = new Map();
+  ratings.forEach((rating) => {
+    if (!rating.user_id) return; // 跳过没有 user_id 的记录（旧数据）
+    const userId = rating.user_id;
+    const ratingDate = new Date(rating.created_at || rating.rating_date || 0);
+    
+    if (!userLatestRatings.has(userId)) {
+      userLatestRatings.set(userId, rating);
+    } else {
+      const existing = userLatestRatings.get(userId);
+      const existingDate = new Date(existing.created_at || existing.rating_date || 0);
+      if (ratingDate > existingDate) {
+        userLatestRatings.set(userId, rating);
+      }
+    }
+  });
+  
+  const uniqueRatings = Array.from(userLatestRatings.values());
   const averageFromRatings =
-    ratings.length > 0
+    uniqueRatings.length > 0
       ? Number(
           (
-            ratings.reduce((sum, item) => sum + (item.user_rating ?? 0), 0) / ratings.length
+            uniqueRatings.reduce((sum, item) => sum + (item.user_rating ?? 0), 0) / uniqueRatings.length
           ).toFixed(1)
         )
       : null;
@@ -182,24 +202,44 @@ export async function fetchLandmarkById(id) {
     .eq('landmark_id', id)
     .order('created_at', { ascending: false });
   
-  // 在客户端进行排序：优先按 updated_at，其次按 created_at
-  if (ratingsData && ratingsData.length > 0) {
-    ratingsData.sort((a, b) => {
-      const dateA = new Date(a.updated_at || a.created_at || a.rating_date || 0);
-      const dateB = new Date(b.updated_at || b.created_at || b.rating_date || 0);
-      return dateB - dateA; // 降序排列
-    });
-  }
-
   if (ratingsError) {
     console.error('获取评分失败:', ratingsError);
     // 如果获取评分失败，继续返回景点信息，只是没有评分数据
     landmarkData.ratings = [];
-  } else {
-    // 获取所有用户 ID
-    const userIds = [...new Set(ratingsData.map(r => r.user_id).filter(Boolean))];
+  } else if (ratingsData && ratingsData.length > 0) {
+    // 实现"一人一物一评"原则：只保留每个用户的最新一条评价
+    // 使用 Map 来存储每个用户的最新评价（按 updated_at/created_at 排序）
+    const userLatestRatings = new Map();
     
-    console.log('评分记录中的用户 ID:', userIds);
+    ratingsData.forEach((rating) => {
+      if (!rating.user_id) return; // 跳过没有 user_id 的记录
+      
+      const userId = rating.user_id;
+      const ratingDate = new Date(rating.updated_at || rating.created_at || rating.rating_date || 0);
+      
+      if (!userLatestRatings.has(userId)) {
+        // 如果还没有该用户的记录，直接添加
+        userLatestRatings.set(userId, rating);
+      } else {
+        // 如果已有该用户的记录，比较时间，保留最新的
+        const existing = userLatestRatings.get(userId);
+        const existingDate = new Date(existing.updated_at || existing.created_at || existing.rating_date || 0);
+        if (ratingDate > existingDate) {
+          userLatestRatings.set(userId, rating);
+        }
+      }
+    });
+    
+    // 转换为数组并排序：优先按 updated_at，其次按 created_at
+    const uniqueRatings = Array.from(userLatestRatings.values());
+    uniqueRatings.sort((a, b) => {
+      const dateA = new Date(a.updated_at || a.created_at || a.rating_date || 0);
+      const dateB = new Date(b.updated_at || b.created_at || b.rating_date || 0);
+      return dateB - dateA; // 降序排列，最新的在前
+    });
+    
+    // 获取所有用户 ID
+    const userIds = [...new Set(uniqueRatings.map(r => r.user_id).filter(Boolean))];
     
     // 批量获取用户资料
     let profilesMap = {};
@@ -212,31 +252,23 @@ export async function fetchLandmarkById(id) {
       if (profilesError) {
         console.error('获取用户资料失败:', profilesError);
       } else if (profilesData) {
-        console.log('获取到的用户资料:', profilesData);
         profilesMap = profilesData.reduce((acc, profile) => {
           acc[profile.id] = profile;
           return acc;
         }, {});
-        
-        // 检查是否有用户 ID 没有对应的 profiles 记录
-        const missingUserIds = userIds.filter(id => !profilesMap[id]);
-        if (missingUserIds.length > 0) {
-          console.warn('以下用户 ID 在 profiles 表中没有记录:', missingUserIds);
-        }
       }
     }
     
     // 合并评分和用户信息
-    landmarkData.ratings = ratingsData.map(rating => {
+    landmarkData.ratings = uniqueRatings.map(rating => {
       const profile = profilesMap[rating.user_id];
-      if (!profile && rating.user_id) {
-        console.warn(`用户 ID ${rating.user_id} 没有对应的 profiles 记录`);
-      }
       return {
         ...rating,
         profiles: profile || null
       };
     });
+  } else {
+    landmarkData.ratings = [];
   }
 
   const [enriched] = await attachMediaToLandmarks([landmarkData]);
@@ -256,24 +288,65 @@ export async function submitRating(landmarkId, rating) {
     throw new Error('请先登录后再提交评分');
   }
   
-  const payload = {
-    landmark_id: landmarkId,
-    user_id: user.id,
-    user_rating: rating,
-    rating_date: new Date().toISOString(),
-  };
-  
-  // 使用 upsert 来处理用户可能已经评分过的情况（更新而不是插入）
-  const { error } = await supabase
+  // 查找用户对该景点的最新评分记录（用于更新评分）
+  const { data: existingRatings, error: checkError } = await supabase
     .from('ratings')
-    .upsert(payload, { onConflict: 'landmark_id,user_id' });
+    .select('id, user_rating, created_at, rating_date')
+    .eq('landmark_id', landmarkId)
+    .eq('user_id', user.id)
+    .order('created_at', { ascending: false })
+    .order('rating_date', { ascending: false })
+    .limit(1);
     
-  if (error) throw error;
+  if (checkError) {
+    throw checkError;
+  }
+  
+  if (existingRatings && existingRatings.length > 0) {
+    // 如果已有评分记录，更新最新的那条记录的评分
+    const latestRating = existingRatings[0];
+    const { error: updateError } = await supabase
+      .from('ratings')
+      .update({ 
+        user_rating: rating,
+        rating_date: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', latestRating.id);
+      
+    if (updateError) throw updateError;
+  } else {
+    // 如果没有评分记录，插入新记录
+    const payload = {
+      landmark_id: landmarkId,
+      user_id: user.id,
+      user_rating: rating,
+      rating_date: new Date().toISOString(),
+    };
+    
+    const { error: insertError } = await supabase
+      .from('ratings')
+      .insert(payload);
+      
+    if (insertError) throw insertError;
+  }
+  
   return true;
 }
 
+/**
+ * 提交评论（已弃用，请使用 submitRatingAndComment）
+ * 注意：根据新的需求，不允许只评论不评价，评分是必填项
+ * 此函数已修改为要求评分必填，以符合新的业务逻辑
+ * @deprecated 请使用 submitRatingAndComment 代替
+ */
 export async function submitComment(landmarkId, comment, rating = null) {
   ensureClient();
+  
+  // 验证评分必填：不允许只评论不评价
+  if (!rating || rating < 1 || rating > 5) {
+    throw new Error('不允许只提交评论而不评分，请同时提供评分和评论。评分是必填项（1-5分）。');
+  }
   
   // 获取当前登录用户
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -281,84 +354,121 @@ export async function submitComment(landmarkId, comment, rating = null) {
     throw new Error('请先登录后再提交评论');
   }
   
-  // 检查用户是否已经对该景点评分
-  const { data: existingRating, error: checkError } = await supabase
+  // 由于评分和评论绑定在一起，直接使用 submitRatingAndComment 的逻辑
+  // 这样可以确保"一人一物一评"原则的一致性
+  return await submitRatingAndComment(landmarkId, rating, comment);
+}
+
+/**
+ * 提交评价（评分必填，评论可选）
+ * 实现"一人一物一评"原则：如果用户已评价，新评价会覆盖旧评价
+ * @param {number} landmarkId - 景点ID
+ * @param {number} rating - 评分（必填，1-5）
+ * @param {string|null} comment - 评论内容（可选）
+ * @returns {Promise<boolean>}
+ */
+export async function submitRatingAndComment(landmarkId, rating, comment = null) {
+  ensureClient();
+  
+  // 验证评分
+  if (!rating || rating < 1 || rating > 5) {
+    throw new Error('评分是必填项，且必须在1-5之间');
+  }
+  
+  // 获取当前登录用户
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) {
+    throw new Error('请先登录后再提交评价');
+  }
+  
+  // 查找用户对该景点的现有评价记录
+  const { data: existingRatings, error: checkError } = await supabase
     .from('ratings')
-    .select('id, user_rating')
+    .select('id')
     .eq('landmark_id', landmarkId)
     .eq('user_id', user.id)
-    .single();
+    .order('created_at', { ascending: false })
+    .order('rating_date', { ascending: false })
+    .limit(1);
     
-  if (checkError && checkError.code !== 'PGRST116') { // PGRST116 表示没有找到记录
+  if (checkError && checkError.code !== 'PGRST116') {
     throw checkError;
   }
   
-  if (existingRating) {
-    // 如果已有评分，更新评论（如果提供了新评分，也更新评分）
-    const updateData = { 
-      comment, 
-      updated_at: new Date().toISOString() 
-    };
-    if (rating !== null) {
-      updateData.user_rating = rating;
-    }
-    
+  const now = new Date().toISOString();
+  const payload = {
+    landmark_id: landmarkId,
+    user_id: user.id,
+    user_rating: rating,
+    rating_date: now,
+    updated_at: now,
+  };
+  
+  // 如果提供了评论，添加到payload中；如果没有评论，设置为null或空字符串
+  if (comment !== null && comment.trim()) {
+    payload.comment = comment.trim();
+  } else {
+    payload.comment = null;
+  }
+  
+  if (existingRatings && existingRatings.length > 0) {
+    // 如果已有评价记录，更新该记录（覆盖旧评价）
+    const existingRatingId = existingRatings[0].id;
     const { error: updateError } = await supabase
       .from('ratings')
-      .update(updateData)
-      .eq('id', existingRating.id);
+      .update(payload)
+      .eq('id', existingRatingId);
       
-    if (updateError) {
-      console.error('更新评论失败:', updateError);
-      throw new Error(updateError.message || '更新评论失败，请检查数据库表结构是否正确');
-    }
-    
-    // 验证更新是否成功
-    const { data: verifyData, error: verifyError } = await supabase
-      .from('ratings')
-      .select('id, comment, updated_at')
-      .eq('id', existingRating.id)
-      .single();
-      
-    if (verifyError) {
-      console.error('验证更新失败:', verifyError);
-    } else {
-      console.log('评论更新成功:', verifyData);
-    }
+    if (updateError) throw updateError;
   } else {
-    // 如果没有评分记录，需要同时提供评分（因为数据库要求 user_rating 不能为 null）
-    if (rating === null) {
-      throw new Error('请先为该景点评分后再提交评论');
-    }
-    
-    const payload = {
-      landmark_id: landmarkId,
-      user_id: user.id,
-      user_rating: rating,
-      comment: comment,
-      rating_date: new Date().toISOString(),
-    };
-    
-    const { error: insertError } = await supabase.from('ratings').insert(payload);
-    if (insertError) {
-      console.error('插入评论失败:', insertError);
-      throw new Error(insertError.message || '提交评论失败，请检查数据库表结构是否正确');
-    }
-    
-    // 验证插入是否成功
-    const { data: verifyData, error: verifyError } = await supabase
+    // 如果没有评价记录，插入新记录
+    const { error: insertError } = await supabase
       .from('ratings')
-      .select('id, comment, created_at')
-      .eq('landmark_id', landmarkId)
-      .eq('user_id', user.id)
-      .single();
+      .insert(payload);
       
-    if (verifyError) {
-      console.error('验证插入失败:', verifyError);
-    } else {
-      console.log('评论插入成功:', verifyData);
-    }
+    if (insertError) throw insertError;
   }
+  
+  return true;
+}
+
+/**
+ * 删除评价
+ * 只有评价的所有者才能删除自己的评价
+ * @param {number} ratingId - 评价ID
+ * @returns {Promise<boolean>}
+ */
+export async function deleteRating(ratingId) {
+  ensureClient();
+  
+  // 获取当前登录用户
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) {
+    throw new Error('请先登录后再删除评价');
+  }
+  
+  // 首先验证该评价是否属于当前用户
+  const { data: ratingData, error: fetchError } = await supabase
+    .from('ratings')
+    .select('id, user_id')
+    .eq('id', ratingId)
+    .single();
+    
+  if (fetchError) {
+    throw new Error('评价不存在或已被删除');
+  }
+  
+  if (ratingData.user_id !== user.id) {
+    throw new Error('您只能删除自己的评价');
+  }
+  
+  // 删除评价
+  const { error: deleteError } = await supabase
+    .from('ratings')
+    .delete()
+    .eq('id', ratingId);
+    
+  if (deleteError) throw deleteError;
   
   return true;
 }
@@ -408,6 +518,7 @@ export async function fetchInspirationGallery() {
     image: item.image_url,
   }));
 }
+
 
 
 

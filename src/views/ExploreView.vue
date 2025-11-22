@@ -1,9 +1,13 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import FilterBar from '../components/FilterBar.vue';
 import LandmarkCard from '../components/LandmarkCard.vue';
 import { fetchCategories, fetchLandmarks, fetchRegions } from '../services/landmarkApi';
+
+const route = useRoute();
+const router = useRouter();
 
 const regions = ref([]);
 const categories = ref([]);
@@ -14,11 +18,33 @@ const errorMessage = ref('');
 const selectedRegion = ref(null);
 const selectedCategory = ref(null);
 
+// 从 URL 查询参数初始化筛选条件
+const initializeFromQuery = () => {
+  const regionParam = route.query.region;
+  const categoryParam = route.query.category;
+  
+  if (regionParam) {
+    const regionId = Number(regionParam);
+    if (!Number.isNaN(regionId) && regionId > 0) {
+      selectedRegion.value = regionId;
+    }
+  }
+  
+  if (categoryParam) {
+    const categoryId = Number(categoryParam);
+    if (!Number.isNaN(categoryId) && categoryId > 0) {
+      selectedCategory.value = categoryId;
+    }
+  }
+};
+
 const loadFilters = async () => {
   try {
     const [regionData, categoryData] = await Promise.all([fetchRegions(), fetchCategories()]);
     regions.value = regionData;
     categories.value = categoryData;
+    // 加载完筛选项后，再从 URL 初始化（确保 ID 有效）
+    initializeFromQuery();
   } catch (error) {
     errorMessage.value = error.message ?? '筛选项加载失败，请检查数据服务配置。';
   }
@@ -39,13 +65,33 @@ const loadLandmarks = async () => {
   }
 };
 
+// 更新 URL 查询参数
+const updateQuery = () => {
+  const query = {};
+  if (selectedRegion.value) {
+    query.region = selectedRegion.value;
+  }
+  if (selectedCategory.value) {
+    query.category = selectedCategory.value;
+  }
+  
+  router.replace({ query });
+};
+
+// 防止初始化时重复加载
+const isInitialized = ref(false);
+
 watch([selectedRegion, selectedCategory], () => {
+  if (!isInitialized.value) return;
+  
+  updateQuery();
   loadLandmarks();
 });
 
 onMounted(async () => {
-  await loadFilters();
-  await loadLandmarks();
+  await loadFilters(); // 这里会调用 initializeFromQuery，设置 selectedRegion/selectedCategory
+  isInitialized.value = true;
+  await loadLandmarks(); // 初始加载
 });
 </script>
 

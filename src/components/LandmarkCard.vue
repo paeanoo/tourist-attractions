@@ -1,6 +1,8 @@
 <script setup>
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
+import CompareButton from './CompareButton.vue';
+import FavoriteButton from './FavoriteButton.vue';
 
 const props = defineProps({
   landmark: {
@@ -52,9 +54,13 @@ const imageSourceLabel = computed(() => {
         <template v-else>{{ imageSourceLabel }}</template>
       </p>
 
-      <RouterLink class="detail-link" :to="{ name: 'landmark-detail', params: { id: landmark.id } }">
-        查看详情
-      </RouterLink>
+      <div class="actions">
+        <CompareButton :landmark-id="landmark.id" size="small" />
+        <FavoriteButton :landmark-id="landmark.id" size="small" />
+        <RouterLink class="detail-link" :to="{ name: 'landmark-detail', params: { id: landmark.id } }">
+          查看详情
+        </RouterLink>
+      </div>
     </div>
   </article>
 </template>
@@ -152,13 +158,33 @@ h3 {
   color: #2563eb;
 }
 
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .detail-link {
-  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: #2563eb;
   color: #fff;
-  padding: 0.6rem 1rem;
-  border-radius: 0.75rem;
-  font-weight: 600;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+  height: fit-content;
+}
+
+.detail-link:hover {
+  background: #1d4ed8;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
 }
 </style>
 

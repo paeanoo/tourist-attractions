@@ -4,7 +4,8 @@ import HomeView from '../views/HomeView.vue';
 import ExploreView from '../views/ExploreView.vue';
 import InsightsView from '../views/InsightsView.vue';
 import LandmarkDetailView from '../views/LandmarkDetailView.vue';
-import RegionView from '../views/RegionView.vue';
+import CompareView from '../views/CompareView.vue';
+import FavoritesView from '../views/FavoritesView.vue';
 import AuthView from '../views/AuthView.vue';
 
 const routes = [
@@ -30,10 +31,14 @@ const routes = [
     props: true,
   },
   {
-    path: '/region/:regionId',
-    name: 'region',
-    component: RegionView,
-    props: true,
+    path: '/compare',
+    name: 'compare',
+    component: CompareView,
+  },
+  {
+    path: '/favorites',
+    name: 'favorites',
+    component: FavoritesView,
   },
   {
     path: '/auth',

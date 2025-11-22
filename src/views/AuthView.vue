@@ -104,10 +104,34 @@ const handleSubmit = async () => {
     }
 
     if (result.success) {
-      successMessage.value = isLogin.value ? '登录成功！' : '注册成功！';
-      setTimeout(() => {
-        router.push('/');
-      }, 1000);
+      if (isLogin.value) {
+        // 登录成功，跳转到首页
+        successMessage.value = '登录成功！';
+        setTimeout(() => {
+          router.push('/');
+        }, 1000);
+      } else {
+        // 注册成功
+        if (result.needsEmailConfirmation) {
+          // 需要邮箱确认
+          successMessage.value = '注册成功！我们已向您的邮箱发送确认邮件，请查收并点击确认链接完成注册。';
+          // 清空密码和姓名，保留邮箱，切换到登录模式
+          password.value = '';
+          name.value = '';
+          // 延迟切换，让用户看到提示信息
+          setTimeout(() => {
+            isLogin.value = true;
+            errorMessage.value = '';
+            successMessage.value = '请先确认邮箱后再登录。确认后，您可以使用上方邮箱地址登录。';
+          }, 3000);
+        } else {
+          // 不需要邮箱确认，直接登录成功
+          successMessage.value = '注册成功！';
+          setTimeout(() => {
+            router.push('/');
+          }, 1000);
+        }
+      }
     } else {
       errorMessage.value = result.error || '操作失败，请重试';
     }
